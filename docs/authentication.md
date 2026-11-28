@@ -185,8 +185,8 @@ app) mounted at `/admin/`. It is **not** a fourth auth mechanism — it authenti
 **session auth + custom `User`** described above, gated by `is_staff` (superusers qualify).
 
 - Log in at `/admin/login/` with a staff user (create one via `manage.py createsuperuser`).
-  Anonymous `/admin/` redirects to `/admin/login/`. The site root (`/`) is a public
-  marketing landing page (no auth).
+  Anonymous `/admin/` redirects to `/admin/login/`. The public site root (`/`) is served by
+  the frontend behind Caddy.
 - The backoffice is where operators **create service accounts** (the app secret is generated
   and shown **once**, just like an API key) and **issue API keys** (the raw key shown **once**).
 - Group & permission maintenance (which drives service-account powers and event

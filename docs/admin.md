@@ -2,7 +2,7 @@
 
 The human backoffice for the terminschleuder API. It is a custom Django `AdminSite`
 (`terminschleuder_admin`, in the [`admin` app](../admin/)) mounted at **`/admin/`**. The
-site root (`/`) is a public marketing landing page.
+public site root (`/`) is served by the frontend behind the reverse proxy.
 
 ## Getting in
 
@@ -117,8 +117,8 @@ sequenceDiagram
   `ready()` imports `admin.admin` because custom `AdminSite`s are **not** auto-discovered.
 - `config/urls.py` — the backoffice is mounted at `path("admin/", terminschleuder_admin.urls)`.
   The admin's built-in catch-all is therefore confined to `/admin/...` and cannot shadow
-  `/media/...` (served above it under `DEBUG`) or the API. The site root (`/`) is a public
-  `TemplateView` landing page.
+  `/media/...` or the API. The backend does not serve `/` (the frontend owns the public
+  landing and legal pages behind Caddy).
 
 > **Gotcha:** because the per-app `admin.py` files no longer use `@admin.register(...)`,
 > registration happens **only** in `admin/admin.py`. If you add a model, register it there on

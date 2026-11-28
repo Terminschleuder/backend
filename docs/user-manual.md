@@ -57,7 +57,7 @@ run alongside your own data.
 Then open **http://localhost:8000/admin/** in a browser. Anonymous visitors are sent to
 `/admin/login/`; sign in with the superuser you just made (or the `demo` user from
 `seed_demo`). Everything operator-facing happens in this backoffice (a custom Django admin
-mounted at `/admin/`). The site root (`/`) is a public marketing landing page (no auth).
+mounted at `/admin/`). The public site root (`/`) is served by the frontend behind Caddy.
 
 All `manage.py` and `pytest` commands run **inside the container** — never on the host (no
 GIS libraries there). See [Architecture → no host GIS](architecture.md).
