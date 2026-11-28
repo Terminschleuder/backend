@@ -1,6 +1,13 @@
 # Deploying on a container hoster
 
-This is the complete guide for running the four terminschleuder containers on a
+> **Standard deployment (Docker Compose + Caddy):** For deploying on our dedicated servers
+> (`terminschleuder.de` for production, `terminschleuder.online` for testing), use the
+> self-contained [`Terminschleuder/deployment`](https://github.com/Terminschleuder/deployment)
+> repository — it pulls the published GHCR images, terminates HTTPS with Caddy, and routes
+> `/api/*`, `/admin/*`, `/media/*`, and `/static/*` to the backend and `/*` to the frontend
+> under a single `${DOMAIN}` configured in `.env`.
+
+This document covers the alternative case: running the four terminschleuder containers on a
 hoster that has **no docker compose** — either an app-platform-style UI (deploy
 by image, per-container env panel, no docker network) or a plain host where you
 run `docker run` yourself. For local development with compose, see the
@@ -93,14 +100,14 @@ Required env — nothing has a safe default:
 | Env var | Value |
 | --- | --- |
 | `SECRET_KEY` | a long random string — generate one: `openssl rand -hex 32` |
-| `ALLOWED_HOSTS` | your backend domain(s), comma-separated, e.g. `www.terminschleuder.online`. **Empty default rejects every request with a 400** |
+| `ALLOWED_HOSTS` | your backend domain(s), comma-separated, e.g. `terminschleuder.de,www.terminschleuder.de` (prod) or `terminschleuder.online,www.terminschleuder.online` (testing). **Empty default rejects every request with a 400** |
 | `DATABASE_URL` | `postgis://<user>:<password>@<db-host>:5432/<dbname>` — the same credentials you gave the db container; the host is the db's internal service name (UI hoster) or container name (`ts-db` on the shared network) |
 
 Conditional env — set these depending on your domain and setup:
 
 | Env var | When you need it |
 | --- | --- |
-| `CSRF_TRUSTED_ORIGINS` | **Required on any domain other than terminschleuder.online** (the default trusts only that domain + `www` + subdomains) — without it every admin/POST action fails the CSRF check. e.g. `https://app.example.com` |
+| `CSRF_TRUSTED_ORIGINS` | **Required on any domain other than `terminschleuder.de` / `terminschleuder.online`** (the default trusts both project domains + `www` + subdomains) — without it every admin/POST action fails the CSRF check. e.g. `https://app.example.com` |
 | `CORS_ALLOW_ALL_ORIGINS=False` + `CORS_ALLOWED_ORIGINS` | Recommended once you know the frontend's origin — restrict the API to your own site. Default: all origins allowed (fine for a public read-only API) |
 | `DJANGO_SUPERUSER_USERNAME` / `_PASSWORD` / `_EMAIL` | First-boot operator login. The entrypoint's `bootstrap` creates the superuser on a fresh DB; on restarts it never overwrites it |
 | `SERVE_MEDIA=False` | Only if a CDN/proxy serves `/media/` instead of the backend |
@@ -126,8 +133,8 @@ Conditional env — set these depending on your domain and setup:
 docker run -d --name ts-web --network ts-net --restart unless-stopped \
   -p 8000:8000 -v ts-media:/app/media \
   -e SECRET_KEY=$(openssl rand -hex 32) \
-  -e ALLOWED_HOSTS=www.terminschleuder.online \
-  -e CSRF_TRUSTED_ORIGINS=https://www.terminschleuder.online \
+  -e ALLOWED_HOSTS=terminschleuder.de,www.terminschleuder.de \
+  -e CSRF_TRUSTED_ORIGINS=https://terminschleuder.de,https://www.terminschleuder.de \
   -e DATABASE_URL=postgis://terminschleuder:<db-password>@ts-db:5432/terminschleuder \
   -e DJANGO_SUPERUSER_USERNAME=admin -e DJANGO_SUPERUSER_PASSWORD=<password> -e DJANGO_SUPERUSER_EMAIL=you@example.com \
   ghcr.io/terminschleuder/backend:<release-version>
@@ -178,7 +185,7 @@ for the full list and defaults):
 | Env var | Value |
 | --- | --- |
 | `EXTRACTOR_API_KEY` | the key minted above |
-| `EXTRACTOR_API_BASE_URL` | your backend's public base URL, e.g. `https://www.terminschleuder.online` — **the default is the production URL**, so change it for any other deployment |
+| `EXTRACTOR_API_BASE_URL` | your backend's public base URL, e.g. `https://terminschleuder.de` (prod) or `https://terminschleuder.online` (testing) |
 | `EXTRACTOR_LLM_BASE_URL` | your LLM endpoint — **the default `http://localhost:11434/v1` (Ollama) is unreachable from inside a container** |
 | `EXTRACTOR_LLM_MODEL` | the model name your endpoint serves (default `llama3.1`) |
 | `EXTRACTOR_LLM_API_KEY` | your LLM endpoint's key (default `ollama`) |
@@ -188,7 +195,7 @@ for the full list and defaults):
 docker run -d --name ts-extractor --restart unless-stopped \
   -v ts-state:/app/state \
   -e EXTRACTOR_API_KEY=<key> \
-  -e EXTRACTOR_API_BASE_URL=https://www.terminschleuder.online \
+  -e EXTRACTOR_API_BASE_URL=https://terminschleuder.de \
   -e EXTRACTOR_LLM_BASE_URL=https://<llm-endpoint>/v1 \
   -e EXTRACTOR_LLM_MODEL=<model> -e EXTRACTOR_LLM_API_KEY=<llm-key> \
   -e EXTRACTOR_STATE_FILE=/app/state/crawl_state.json \
@@ -225,7 +232,7 @@ The tables above are the deploy-time shortlist. The complete env surface:
 - **Backend log: DB retry loop, then exit** → `DATABASE_URL` wrong, or the db's
   internal service name doesn't match the host part of `DATABASE_URL`.
 - **Admin/POST actions fail with a CSRF error** → your domain isn't in
-  `CSRF_TRUSTED_ORIGINS` (only terminschleuder.online is trusted by default).
+  `CSRF_TRUSTED_ORIGINS` (only `terminschleuder.de` and `terminschleuder.online` are trusted by default).
 - **Frontend loads but no data** → API base URL in the browser Settings points
   at the wrong backend, or the backend's CORS settings changed.
 - **Extractors re-crawl everything after a restart** → `EXTRACTOR_STATE_FILE`

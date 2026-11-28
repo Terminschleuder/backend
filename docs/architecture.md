@@ -59,8 +59,11 @@ flowchart LR
 served in production by **WhiteNoise** directly from gunicorn — admin CSS/JS included, no
 reverse proxy needed.
 
-Deploying all four production containers (backend, db, frontend, extractor) on a hoster
-without docker compose — env vars, networking, volumes, start order — is covered in
+Deploying all production containers (Caddy reverse proxy, backend, db, frontend, extractor)
+on remote servers is managed in the dedicated
+[`Terminschleuder/deployment`](https://github.com/Terminschleuder/deployment) repository
+(Docker Compose + automatic HTTPS, targeting `terminschleuder.de` for production and
+`terminschleuder.online` for testing). For a container hoster without docker compose, see
 [deployment.md](deployment.md).
 
 ## Apps
@@ -84,16 +87,16 @@ flowchart LR
     P -->|"/api/schema/"| Schema["OpenAPI 3 schema + Swagger/ReDoc"]
     P -->|"/media/"| Media["uploaded media (when SERVE_MEDIA=True, the default)"]
     P -->|"/admin/"| Back["terminschleuder_admin (backoffice; anon -> /admin/login/)"]
-    P -->|"/"| Landing["public marketing page (TemplateView, no auth)"]
-    P -->|"/anything else"| Nf["404"]
+    P -->|"/ or anything else"| Nf["404 (frontend serves / behind Caddy)"]
 ```
 
 The admin is mounted at `path("admin/", terminschleuder_admin.urls)` so its built-in
 catch-all is confined to `/admin/...` and cannot shadow `/api/...` or `/media/...`
-(`/api/ingestion/` is listed above `/api/` so its router wins). The site root (`/`) is a
-public `TemplateView` landing page (no auth, no catch-all), so unknown paths 404 instead
-of redirecting to login. The backoffice uses Django session auth + `is_staff`; anonymous
-`/admin/` redirects to `/admin/login/`. See [Authentication](authentication.md) and
+(`/api/ingestion/` is listed above `/api/` so its router wins). The backend does not serve
+`/` — the frontend owns the public site root, project overview, and legal pages behind the
+Caddy reverse proxy, so hitting `/` or any unknown path on the backend directly returns 404
+instead of redirecting to login. The backoffice uses Django session auth + `is_staff`;
+anonymous `/admin/` redirects to `/admin/login/`. See [Authentication](authentication.md) and
 [Admin backoffice](admin.md).
 
 ## Request lifecycle
@@ -158,7 +161,7 @@ so DRF emits a `WWW-Authenticate` header and auth failures return **401** (not 4
 | Auth | djangorestframework-simplejwt (JWT) + custom hashed API keys |
 | GIS | GDAL / GEOS / PROJ (bundled in the image) |
 | Config | django-environ (`DATABASE_URL`), django-filter |
-| CORS | django-cors-headers (read-only GET/HEAD/OPTIONS for the demo client; no credentials) |
+| CORS | django-cors-headers (read-only GET/HEAD/OPTIONS for the frontend & external clients; no credentials) |
 | API docs | drf-spectacular (OpenAPI 3 schema at `/api/schema/` + Swagger UI / ReDoc) |
 | Imaging | Pillow (`ImageField` validation + generated hero banners in `seed_demo`) |
 | Tests | pytest + pytest-django |

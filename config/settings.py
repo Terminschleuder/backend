@@ -16,28 +16,27 @@ env = environ.Env(
     DEBUG=(bool, False),
     SECRET_KEY=(str, "django-insecure-change-me"),
     ALLOWED_HOSTS=(list, []),
-    # Default trusted origins are the production domain this project lives on,
-    # so CSRF works out of the box even if the env var is unset on the server.
-    # The ``https://*.terminschleuder.online`` wildcard (Django matches it via
-    # ``is_same_domain``) covers the apex, www, and every subdomain over HTTPS.
-    # Override via the environment for a different/staging domain.
+    # Default trusted origins cover both project domains (production .de and
+    # testing .online), so CSRF works out of the box even if the env var is
+    # unset. Deployment compose sets CSRF_TRUSTED_ORIGINS explicitly from DOMAIN.
     CSRF_TRUSTED_ORIGINS=(list, [
+        "https://terminschleuder.de",
+        "https://www.terminschleuder.de",
+        "https://*.terminschleuder.de",
         "https://terminschleuder.online",
         "https://www.terminschleuder.online",
         "https://*.terminschleuder.online",
     ]),
     DATABASE_URL=(str, "postgis://terminschleuder:terminschleuder@127.0.0.1:5432/terminschleuder"),
-    # CORS: the demo client (a browser SPA on another origin) reads the public API
-    # directly. Read-only GETs need only CORS, not CSRF. Default allows all origins
-    # for GET/HEAD/OPTIONS with no credentials — fine for the public read catalog.
-    # Set CORS_ALLOW_ALL_ORIGINS=False and list CORS_ALLOWED_ORIGINS for a locked-down
-    # production deployment.
+    # CORS: external browser clients (and local frontend dev on another port)
+    # read the public API directly. Read-only GETs need only CORS, not CSRF.
+    # Default allows all origins for GET/HEAD/OPTIONS with no credentials — fine
+    # for the public read catalog. Set CORS_ALLOW_ALL_ORIGINS=False and list
+    # CORS_ALLOWED_ORIGINS for a locked-down deployment.
     CORS_ALLOW_ALL_ORIGINS=(bool, True),
     CORS_ALLOWED_ORIGINS=(list, []),
     # Serve /media/ (uploaded hero images) through Django in production too.
-    # The pure-container deployment has no reverse proxy, so Django itself is
-    # the only thing that can serve the media volume. Set False when a proxy
-    # or CDN serves /media/ instead.
+    # Set False when a proxy or CDN serves /media/ directly from the volume.
     SERVE_MEDIA=(bool, True),
 )
 environ.Env.read_env(BASE_DIR / ".env")
@@ -54,16 +53,20 @@ ALLOWED_HOSTS = env("ALLOWED_HOSTS")
 # will be rejected unless https://www.example.com is listed here. Comma-separated,
 # including the scheme. A ``https://*.example.com`` entry is a subdomain wildcard
 # (matched via Django's ``is_same_domain``) covering the apex and all subdomains.
-# The default (set in the Env schema above) already trusts terminschleuder.online,
-# www, and *.terminschleuder.online — override here only for a different domain.
 CSRF_TRUSTED_ORIGINS = env("CSRF_TRUSTED_ORIGINS")
 
+# Trust TLS termination headers forwarded by the reverse proxy (Caddy in the
+# deployment compose stack) so request.is_secure() and build_absolute_uri()
+# (hero_image URLs, DRF pagination next/previous links) emit https:// URLs.
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+USE_X_FORWARDED_HOST = True
 
-# CORS — read-only access for the demo SPA (see env schema above).
+
+# CORS — read-only access for external browser clients (see env schema above).
 CORS_ALLOW_ALL_ORIGINS = env("CORS_ALLOW_ALL_ORIGINS")
 CORS_ALLOWED_ORIGINS = env("CORS_ALLOWED_ORIGINS")
 # The public catalog is read-only for external clients; only safe methods are
-# CORS-enabled. Credentials stay off (no cookies/JWT for the anon demo reader).
+# CORS-enabled. Credentials stay off (no cookies/JWT for anonymous readers).
 CORS_ALLOW_METHODS = ["GET", "HEAD", "OPTIONS"]
 CORS_ALLOW_CREDENTIALS = False
 
@@ -230,7 +233,7 @@ REST_FRAMEWORK = {
     ],
     'DEFAULT_PAGINATION_CLASS': 'config.pagination.StandardPagination',
     'PAGE_SIZE': 25,
-    # OpenAPI 3 schema generation (drf-spectacular) for the demo client + docs.
+    # OpenAPI 3 schema generation (drf-spectacular) for the frontend + docs.
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
 }
 
@@ -246,13 +249,13 @@ EVENTS_GRACE_PAST_DAYS = 1           # lower bound (just-past events are still e
 EVENTS_FEED_CAP = 100                # extractor max_feed_events; a cap-hit run skips miss-marking
 
 # drf-spectacular — OpenAPI 3 schema served at /api/schema/ (+ Swagger UI / ReDoc).
-# External clients (the demo) codegen TypeScript types from this.
+# External clients (including the frontend) codegen TypeScript types from this.
 SPECTACULAR_SETTINGS = {
     'TITLE': 'terminschleuder API',
     'DESCRIPTION': (
         'A Django + DRF backend for local events and meetups with PostGIS geospatial '
         'search and ingestion/provenance. This schema describes the public, read-only '
-        'catalog surface a client (e.g. the demo SPA) consumes.'
+        'catalog surface a client (including the frontend SPA) consumes.'
     ),
     'VERSION': 'alpha-0.01',
     'SERVE_INCLUDES': ['api/'],
@@ -284,5 +287,5 @@ SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(minutes=15),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
     'AUTH_HEADER_TYPES': ('Bearer',),
-    'SIGNING_KEY': env('DJANGO_JWT_SIGNING_KEY', default=SECRET_KEY),
+    'SIGNING_KEY': env('DJANGO_JWT_SIGNING_KEY', default='') or SECRET_KEY,
 }

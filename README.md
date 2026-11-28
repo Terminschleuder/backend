@@ -100,10 +100,10 @@ The server listens on **http://localhost:8000**.
 
 | URL                                  | What it is                              |
 | ------------------------------------ | --------------------------------------- |
-| `http://localhost:8000/`             | **Public landing page** (marketing, no auth) |
 | `http://localhost:8000/admin/`       | **Backoffice** (admin login) — anon redirects to `/admin/login/` |
 | `http://localhost:8000/api/`         | API root — lists all event endpoints    |
 | `http://localhost:8000/api/auth/`    | auth endpoints (register/login/me/token) |
+| `http://localhost:8000/api/schema/swagger-ui/` | Interactive OpenAPI 3 Swagger UI |
 
 `/api/` and the individual collections render DRF's **browsable API** in a browser. The
 backoffice at `/admin/` is a custom Django `AdminSite` (see [Admin backoffice](#admin-backoffice)).
@@ -172,8 +172,8 @@ custom setup (`.env` is gitignored and never committed).
 | `DEBUG`         | `False`                                              | Compose sets `True` for dev.                     |
 | `ALLOWED_HOSTS` | `[]`                                                 | Your domain(s), comma-separated. **Empty rejects every request with a 400** — compose sets `*` for dev. |
 | `DATABASE_URL`  | `postgis://terminschleuder:terminschleuder@127.0.0.1:5432/terminschleuder` | Compose overrides to the `db` host. On a container hoster, the host is the db's internal service name. |
-| `CSRF_TRUSTED_ORIGINS` | `https://terminschleuder.online`, `https://www.terminschleuder.online`, `https://*.terminschleuder.online` | **Must include your domain** or every admin/POST action fails the CSRF check. Set it whenever you deploy on a different domain. |
-| `CORS_ALLOW_ALL_ORIGINS` | `True` | Read-only GET/HEAD/OPTIONS from any origin (so the demo client can call the API from a browser). Set `False` + `CORS_ALLOWED_ORIGINS` in prod. |
+| `CSRF_TRUSTED_ORIGINS` | `https://terminschleuder.de`, `https://terminschleuder.online` (+ `www.` and `*.` wildcards) | **Must include your domain** or every admin/POST action fails the CSRF check. The deployment compose stack sets this automatically from `DOMAIN`. |
+| `CORS_ALLOW_ALL_ORIGINS` | `True` | Read-only GET/HEAD/OPTIONS from any origin (so the frontend and external customer sites can call the API from a browser). Set `False` + `CORS_ALLOWED_ORIGINS` to restrict. |
 | `CORS_ALLOWED_ORIGINS`  | `[]`   | Allowed origins when `CORS_ALLOW_ALL_ORIGINS=False` (comma-separated, with scheme). |
 | `SERVE_MEDIA`   | `True`   | Serve `/media/` (hero images) through Django. Default on — the pure-container deployment has no reverse proxy. Set `False` when a proxy/CDN serves `/media/`. |
 | `DJANGO_SUPERUSER_USERNAME` / `_PASSWORD` / `_EMAIL` | unset | Read by `bootstrap` on every container start: creates the operator superuser on a **fresh** DB; never overwrites an existing one. |
@@ -194,7 +194,7 @@ no reverse proxy needed); set `SERVE_MEDIA=False` when a proxy or CDN takes over
 
 All API routes live under `/api/`; auth routes under `/api/auth/`. The public read API is
 **CORS-enabled** for `GET/HEAD/OPTIONS` (no credentials) so a browser on another origin —
-the read-only demo client — can call it directly. The API is **self-describing** via an
+the frontend or any external customer site — can call it directly. The API is **self-describing** via an
 OpenAPI 3 schema at `/api/schema/` (Swagger UI at `/api/schema/swagger-ui/`, ReDoc at
 `/api/schema/redoc/`); export it with
 `docker compose exec web python manage.py spectacular --file openapi.yaml --validate`.
@@ -211,7 +211,7 @@ OpenAPI 3 schema at `/api/schema/` (Swagger UI at `/api/schema/swagger-ui/`, ReD
 | POST          | `/api/events/<id>/publish/` `cancel/` `archive/` `revert_to_draft/` | owner / `change_event` | event lifecycle |
 | GET           | `/api/organizations/` , `/<slug>/` , `/<slug>/events/` | public | organization catalog (active; by slug) + its published events |
 | GET / POST    | `/api/venues/`, `/api/categories/`    | mixed           | catalog + CRUD        |
-| GET           | `/api/schema/` , `/swagger-ui/` , `/redoc/` | public    | OpenAPI 3 schema + interactive docs (self-describing API; the demo client codegens types from `/api/schema/`) |
+| GET           | `/api/schema/` , `/swagger-ui/` , `/redoc/` | public    | OpenAPI 3 schema + interactive docs (self-describing API; the frontend codegens types from `/api/schema/`) |
 | GET           | `/api/ingestion/sources/due/`         | ingestion       | extractor work queue (due sources) |
 | POST          | `/api/ingestion/runs/` , `/<id>/success/` `failure/` `reconcile/` | ingestion | report / finish a run; `success/` triggers run-over-run reconciliation |
 | POST          | `/api/ingestion/observations/` , `/bulk/` | ingestion    | submit untrusted observations (with a stable `event_key`) |
@@ -341,7 +341,7 @@ docker compose exec web python manage.py create_service_account extractor --grou
 The human backoffice is a custom Django `AdminSite` (the `admin` app, app label `backoffice`)
 mounted at **`/admin/`**. It reuses the project's Django auth — log in with a **staff** user
 (e.g. the superuser from `createsuperuser`). Anonymous visitors are redirected to
-`/admin/login/`. The site root (`/`) is a public marketing landing page (no auth).
+`/admin/login/`. The public site root (`/`) is served by the frontend behind Caddy.
 
 It covers all the operator tasks:
 
@@ -414,9 +414,13 @@ start. There is deliberately **no reverse proxy** requirement — **WhiteNoise**
 collected static files (admin CSS/JS, collected at image build time) straight from
 gunicorn, and Django serves `/media/` (hero images) when `SERVE_MEDIA=True` (the default).
 
-The full production story — the four containers, their env vars, volumes, ports,
-networking, and deploy/verify order — is in **[docs/deployment.md](docs/deployment.md)**.
-For platform health checks, `GET /api/schema/` returning `200` is the probe.
+The full server deployment — Docker Compose + Caddy automatic HTTPS for
+`terminschleuder.de` (production) and `terminschleuder.online` (testing) — lives in
+**[`Terminschleuder/deployment`](https://github.com/Terminschleuder/deployment)**.
+For container hosters without docker compose, see **[docs/deployment.md](docs/deployment.md)**.
+Django sets `SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")` and
+`USE_X_FORWARDED_HOST = True` so absolute URLs (`hero_image`, pagination links) emit `https://`
+behind Caddy. For health checks, `GET /api/schema/` returning `200` is the probe.
 
 ### Fresh-host runbook
 
@@ -449,12 +453,12 @@ docker run -d --name ts-db --network ts-net --restart unless-stopped \
 # 2. Backend: entrypoint waits for the DB, migrates, bootstraps (superuser from env,
 #    ingestion group, cities), then starts gunicorn. Re-runs are safe/idempotent.
 #    ALLOWED_HOSTS must be your domain (empty = every request 400s); set
-#    CSRF_TRUSTED_ORIGINS for any domain other than terminschleuder.online.
+#    CSRF_TRUSTED_ORIGINS for any domain other than terminschleuder.de / terminschleuder.online.
 docker run -d --name ts-web --network ts-net --restart unless-stopped \
   -p 8000:8000 -v ts-media:/app/media \
   -e SECRET_KEY=$(openssl rand -hex 32) \
-  -e ALLOWED_HOSTS=www.terminschleuder.online \
-  -e CSRF_TRUSTED_ORIGINS=https://www.terminschleuder.online \
+  -e ALLOWED_HOSTS=terminschleuder.de,www.terminschleuder.de \
+  -e CSRF_TRUSTED_ORIGINS=https://terminschleuder.de,https://www.terminschleuder.de \
   -e DATABASE_URL=postgis://terminschleuder:<db-password>@ts-db:5432/terminschleuder \
   -e DJANGO_SUPERUSER_USERNAME=admin -e DJANGO_SUPERUSER_PASSWORD=<password> -e DJANGO_SUPERUSER_EMAIL=you@example.com \
   ghcr.io/terminschleuder/backend:<release-version>
@@ -482,7 +486,7 @@ docker run --rm --network ts-net \
 docker run -d --name ts-extractor --restart unless-stopped \
   -v ts-state:/app/state \
   -e EXTRACTOR_API_KEY=<key> \
-  -e EXTRACTOR_API_BASE_URL=https://www.terminschleuder.online \
+  -e EXTRACTOR_API_BASE_URL=https://terminschleuder.de \
   -e EXTRACTOR_LLM_BASE_URL=<llm-endpoint>/v1 -e EXTRACTOR_LLM_MODEL=<model> -e EXTRACTOR_LLM_API_KEY=<llm-key> \
   -e EXTRACTOR_STATE_FILE=/app/state/crawl_state.json \
   ghcr.io/terminschleuder/extractor:<release-version>
@@ -592,8 +596,9 @@ build and publish. Direct pushes to `main` are blocked by branch protection.
 ## Troubleshooting
 
 - **`/admin/` redirects to `/admin/login/`** — expected. The backoffice is a custom admin
-  site mounted at `/admin/`; log in with a staff/superuser. The root (`/`) is a public
-  landing page. See [Open the app](#2-open-the-app) and [Admin backoffice](#admin-backoffice).
+  site mounted at `/admin/`; log in with a staff/superuser. The public site root (`/`) is
+  served by the frontend behind Caddy (hitting `/` directly on the backend returns 404).
+  See [Open the app](#2-open-the-app) and [Admin backoffice](#admin-backoffice).
 - **Admin shows a login page but I can't log in** — create a superuser first:
   `docker compose exec web python manage.py createsuperuser` (or set
   `DJANGO_SUPERUSER_USERNAME`/`DJANGO_SUPERUSER_PASSWORD` and let the entrypoint's
