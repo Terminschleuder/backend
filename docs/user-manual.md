@@ -51,8 +51,12 @@ user and the `ingestion` group:
 docker compose exec web python manage.py seed_demo   # idempotent & non-destructive
 ```
 
-Re-running it never duplicates or overwrites anything you've since edited, so it's safe to
-run alongside your own data.
+Re-running `seed_demo` never creates duplicates and never deletes your own created events,
+users, or organizations; for records that belong to the sample dataset itself (matching
+natural keys, such as the `demo` test user), sample values overwrite any local edits so the
+sample fixtures stay clean and predictable. You can also opt into loading sample data
+automatically on container start by setting `LOAD_SAMPLE_DATA=True` in `.env` (testing /
+development only — leave `False` in production).
 
 Then open **http://localhost:8000/admin/** in a browser. Anonymous visitors are sent to
 `/admin/login/`; sign in with the superuser you just made (or the `demo` user from

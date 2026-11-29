@@ -19,12 +19,14 @@ demo client. Also provisions a demo operator user and the ``ingestion`` Group.
 Usage:
     python manage.py seed_demo
 
-Idempotent and non-destructive: every object is created by a stable natural
-key (slug / name+city / org+url / title) with deterministic datetimes, so
-re-running never produces duplicates and never overwrites anything you've
-since edited. Hero images are only generated+attached on create, so re-running
-won't clobber an image an operator chose afterwards. It is purely additive and
-never deletes, so it won't disturb your own data.
+Idempotent and non-destructive: every object is upserted by a stable natural
+key (username / slug / name+city / org+url / title+starts_at) with deterministic
+datetimes, so re-running never produces duplicates and **never deletes** any
+user-created data (events, users, organizations, venues, etc.). When an existing
+record matches a sample natural key, **sample data wins** and resets that record's
+fields to the canonical sample values (e.g. resetting the ``demo`` test user's
+password/flags). Hero images are generated if missing so re-seeding stays fast
+and guarantees every sample event has a banner.
 
 Run inside the container:
     docker compose exec web python manage.py seed_demo
@@ -233,14 +235,22 @@ class Command(BaseCommand):
     # --- Setup helpers ------------------------------------------------------
 
     def _operator(self):
-        """A demo staff user (with change_event) to own events / review work."""
-        user, created = User.objects.get_or_create(
+        """A demo staff user (with change_event) to own events / review work.
+
+        Sample data wins: if the ``demo`` user already exists, its email,
+        staff/active flags, password, and permission are reset to the sample
+        values without touching any other user accounts.
+        """
+        user, _ = User.objects.update_or_create(
             username=DEMO_USERNAME,
-            defaults={"email": "demo@terminschleuder.example", "is_staff": True},
+            defaults={
+                "email": "demo@terminschleuder.example",
+                "is_staff": True,
+                "is_active": True,
+            },
         )
-        if created:
-            user.set_password(DEMO_PASSWORD)
-            user.save(update_fields=["password"])
+        user.set_password(DEMO_PASSWORD)
+        user.save(update_fields=["password"])
         user.user_permissions.add(Permission.objects.get(
             content_type__app_label="events", codename="change_event"
         ))
@@ -256,7 +266,7 @@ class Command(BaseCommand):
     # --- JSON-driven domain data -------------------------------------------
 
     def _organizations(self, owner):
-        """20 orgs from JSON, keyed by slug (unique natural key)."""
+        """20 orgs from JSON, upserted by slug (unique natural key)."""
         orgs = {}
         for row in _load("organizations"):
             defaults = {
@@ -264,19 +274,21 @@ class Command(BaseCommand):
                 "description": row["description"],
                 "website": row["website"],
                 "is_active": row["is_active"],
+                "owner": owner if row.get("is_owner") else None,
             }
-            if row.get("is_owner"):
-                defaults["owner"] = owner
-            org, _ = Organization.objects.get_or_create(slug=row["slug"], defaults=defaults)
+            org, _ = Organization.objects.update_or_create(
+                slug=row["slug"], defaults=defaults
+            )
             orgs[row["slug"]] = org
         return orgs
 
     def _venues(self):
-        """120 venues from JSON, keyed by (name, city) natural key."""
+        """120 venues from JSON, upserted by (name, city) natural key."""
         venues = {}
         for row in _load("venues"):
-            venue, _ = Venue.objects.get_or_create(
-                name=row["name"], city=row["city"],
+            venue, _ = Venue.objects.update_or_create(
+                name=row["name"],
+                city=row["city"],
                 defaults={
                     "address": row["address"],
                     "location": _point(row["longitude"], row["latitude"]),
@@ -287,19 +299,20 @@ class Command(BaseCommand):
         return venues
 
     def _categories(self):
-        """8 categories from JSON, keyed by name (unique natural key)."""
+        """8 categories from JSON, upserted by name (unique natural key)."""
         cats = {}
         for row in _load("categories"):
-            cat, _ = Category.objects.get_or_create(name=row["name"])
+            cat, _ = Category.objects.update_or_create(name=row["name"], defaults={})
             cats[row["name"]] = cat
         return cats
 
     def _event_sources(self, orgs):
-        """20 event sources from JSON, keyed by (org_slug, url) natural key."""
+        """20 event sources from JSON, upserted by (org_slug, url) natural key."""
         sources = {}
         for row in _load("sources"):
-            src, _ = EventSource.objects.get_or_create(
-                organization=orgs[row["organization_slug"]], url=row["url"],
+            src, _ = EventSource.objects.update_or_create(
+                organization=orgs[row["organization_slug"]],
+                url=row["url"],
                 defaults={
                     "platform": row["platform"],
                     "is_approved": row["is_approved"],
@@ -311,7 +324,7 @@ class Command(BaseCommand):
         return sources
 
     def _canonical_events(self, orgs, venues, categories, operator, generate_hero=True):
-        """400 events from JSON — full lifecycle + classification matrix."""
+        """400 events from JSON — upserted by (title, starts_at) so sample data wins."""
         for row in _load("events"):
             venue = None
             if row["venue_name"]:
@@ -329,29 +342,27 @@ class Command(BaseCommand):
                 "status": row["status"],
                 "capacity": row["capacity"],
                 "created_by": operator,
+                "venue": venue if (venue is not None and venue.location is not None) else None,
+                "location": venue.location if (venue is not None and venue.location is not None) else None,
+                "published_at": (
+                    datetime.fromisoformat(row["published_at"].replace("Z", "+00:00"))
+                    if row["published_at"] else None
+                ),
+                "cancelled_at": (
+                    datetime.fromisoformat(row["cancelled_at"].replace("Z", "+00:00"))
+                    if row["cancelled_at"] else None
+                ),
             }
-            if venue is not None and venue.location is not None:
-                defaults["location"] = venue.location
-                defaults["venue"] = venue
-            if row["published_at"]:
-                defaults["published_at"] = datetime.fromisoformat(
-                    row["published_at"].replace("Z", "+00:00")
-                )
-            if row["cancelled_at"]:
-                defaults["cancelled_at"] = datetime.fromisoformat(
-                    row["cancelled_at"].replace("Z", "+00:00")
-                )
 
-            event, created = Event.objects.get_or_create(
+            event, created = Event.objects.update_or_create(
                 title=row["title"],
                 starts_at=datetime.fromisoformat(row["starts_at"].replace("Z", "+00:00")),
                 defaults=defaults,
             )
-            if created:
-                event.categories.set([categories[n] for n in row["category_names"]])
-                if generate_hero:
-                    category = row["category_names"][0] if row["category_names"] else None
-                    _attach_hero(event, row["title"], category=category)
+            event.categories.set([categories[n] for n in row["category_names"]])
+            if generate_hero and (created or not event.hero_image):
+                category = row["category_names"][0] if row["category_names"] else None
+                _attach_hero(event, row["title"], category=category)
 
     # --- Inline provenance demonstration -----------------------------------
 
@@ -359,18 +370,21 @@ class Command(BaseCommand):
         """A succeeded (with a promoted obs), failed, and running run."""
         python_home = sources[("berlin-python-meetup", PROMOTED_SOURCE_URL)]
 
-        succeeded, _ = IngestionRun.objects.get_or_create(
-            source=python_home, started_at=_dt(days=-30),
+        succeeded, _ = IngestionRun.objects.update_or_create(
+            source=python_home,
+            started_at=_dt(days=-30),
             defaults={
                 "status": IngestionRun.Status.SUCCEEDED,
                 "finished_at": _dt(days=-30, minutes=20),
                 "events_found": 3,
                 "events_promoted": 1,
+                "error_message": "",
                 "reported_by": operator,
             },
         )
-        failed, _ = IngestionRun.objects.get_or_create(
-            source=python_home, started_at=_dt(days=-15),
+        failed, _ = IngestionRun.objects.update_or_create(
+            source=python_home,
+            started_at=_dt(days=-15),
             defaults={
                 "status": IngestionRun.Status.FAILED,
                 "finished_at": _dt(days=-15, minutes=5),
@@ -379,9 +393,15 @@ class Command(BaseCommand):
                 "reported_by": operator,
             },
         )
-        running, _ = IngestionRun.objects.get_or_create(
-            source=python_home, started_at=_dt(minutes=-12),
-            defaults={"status": IngestionRun.Status.RUNNING, "reported_by": operator},
+        running, _ = IngestionRun.objects.update_or_create(
+            source=python_home,
+            started_at=_dt(minutes=-12),
+            defaults={
+                "status": IngestionRun.Status.RUNNING,
+                "finished_at": None,
+                "error_message": "",
+                "reported_by": operator,
+            },
         )
         return {"succeeded": succeeded, "failed": failed, "running": running}
 
@@ -421,14 +441,15 @@ class Command(BaseCommand):
                 "event_type": Event.EventType.MEETUP,
                 "venue_name": venue.name if venue else "",
                 "venue_city": venue.city if venue else "",
+                "location": venue.location if (venue is not None and venue.location is not None) else None,
+                "reviewed_by": operator if status != EventObservation.Status.PENDING else None,
+                "reviewed_at": _dt(days=-29) if status != EventObservation.Status.PENDING else None,
             }
-            if venue is not None and venue.location is not None:
-                defaults["location"] = venue.location
-            if status != EventObservation.Status.PENDING:
-                defaults["reviewed_by"] = operator
-                defaults["reviewed_at"] = _dt(days=-29)
-            EventObservation.objects.get_or_create(
-                source=python_home, title=title, starts_at=starts_at, defaults=defaults,
+            EventObservation.objects.update_or_create(
+                source=python_home,
+                title=title,
+                starts_at=starts_at,
+                defaults=defaults,
             )
 
     def _promoted_event(self, sources, operator, venues, generate_hero=True):
@@ -439,8 +460,9 @@ class Command(BaseCommand):
         )
         venue = venues[("Berlin Hub", "Berlin")]
         starts_at = obs.starts_at
-        event, created = Event.objects.get_or_create(
-            title="Intro to FastAPI", starts_at=starts_at,
+        event, created = Event.objects.update_or_create(
+            title="Intro to FastAPI",
+            starts_at=starts_at,
             defaults={
                 "description": obs.description,
                 "ends_at": starts_at + timedelta(hours=2),
@@ -450,6 +472,7 @@ class Command(BaseCommand):
                 "attendance_mode": obs.attendance_mode,
                 "status": Event.Status.PUBLISHED,
                 "published_at": _dt(days=-9),
+                "cancelled_at": None,
                 "original_url": obs.url,
                 "original_platform": obs.platform,
                 "location": venue.location,
@@ -458,5 +481,5 @@ class Command(BaseCommand):
                 "created_by": operator,
             },
         )
-        if created and generate_hero:
+        if generate_hero and (created or not event.hero_image):
             _attach_hero(event, "Intro to FastAPI", category="Python")

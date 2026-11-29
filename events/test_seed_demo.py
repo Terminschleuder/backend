@@ -79,6 +79,69 @@ def test_seed_demo_is_idempotent():
 
 
 @pytest.mark.django_db
+def test_seed_demo_overwrites_sample_data_and_preserves_created_data():
+    """Sample data wins on colliding natural keys, while user-created data is never deleted."""
+    from accounts.models import User
+    from .management.commands.seed_demo import DEMO_PASSWORD, DEMO_USERNAME
+
+    # Pre-create a conflicting sample user with tampered fields + a separate user-created account.
+    tampered_demo = User.objects.create_user(
+        username=DEMO_USERNAME,
+        email="wrong@example.com",
+        password="wrong-password",
+        is_staff=False,
+        is_active=False,
+    )
+    custom_user = User.objects.create_user(
+        username="custom-alice", email="alice@example.com", password="alice-password"
+    )
+    custom_org = Organization.objects.create(
+        name="Custom Local Org", slug="custom-local-org", owner=custom_user
+    )
+    custom_event = Event.objects.create(
+        title="User Created Custom Event",
+        description="Must survive sample seeding",
+        starts_at=timezone.now(),
+        organization=custom_org,
+        created_by=custom_user,
+    )
+
+    call_command("seed_demo", "--no-hero")
+
+    # Sample user was overwritten by sample data.
+    tampered_demo.refresh_from_db()
+    assert tampered_demo.email == "demo@terminschleuder.example"
+    assert tampered_demo.is_staff is True
+    assert tampered_demo.is_active is True
+    assert tampered_demo.check_password(DEMO_PASSWORD)
+
+    # Tamper with a seeded event and organization, then re-run: sample data wins.
+    promoted = Event.objects.get(title="Intro to FastAPI")
+    promoted.description = "tampered description"
+    promoted.status = Event.Status.DRAFT
+    promoted.save(update_fields=["description", "status"])
+
+    sample_org = Organization.objects.get(slug="berlin-python-meetup")
+    sample_org.description = "tampered org"
+    sample_org.save(update_fields=["description"])
+
+    call_command("seed_demo", "--no-hero")
+
+    promoted.refresh_from_db()
+    assert promoted.description != "tampered description"
+    assert promoted.status == Event.Status.PUBLISHED
+
+    sample_org.refresh_from_db()
+    assert sample_org.description != "tampered org"
+
+    # User-created records are completely untouched and never deleted.
+    assert User.objects.filter(pk=custom_user.pk).exists()
+    assert Organization.objects.filter(pk=custom_org.pk).exists()
+    custom_event.refresh_from_db()
+    assert custom_event.description == "Must survive sample seeding"
+
+
+@pytest.mark.django_db
 def test_seed_demo_attaches_hero_images():
     """A real (with-hero) seed attaches a hero image to every canonical event."""
     call_command("seed_demo")

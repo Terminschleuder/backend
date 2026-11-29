@@ -13,7 +13,9 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 # Read .env into the environment.
 env = environ.Env(
+    APP_ENV=(str, "production"),
     DEBUG=(bool, False),
+    LOAD_SAMPLE_DATA=(bool, False),
     SECRET_KEY=(str, "django-insecure-change-me"),
     ALLOWED_HOSTS=(list, []),
     # Default trusted origins cover both project domains (production .de and
@@ -43,6 +45,11 @@ environ.Env.read_env(BASE_DIR / ".env")
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
+
+APP_ENV = (env("APP_ENV") or "production").strip().lower()
+VERBOSE_LOGGING = APP_ENV in ("quality", "development")
+LOG_LEVEL = "DEBUG" if VERBOSE_LOGGING else "INFO"
+LOAD_SAMPLE_DATA = env("LOAD_SAMPLE_DATA")
 
 SECRET_KEY = env("SECRET_KEY")
 DEBUG = env("DEBUG")
@@ -288,4 +295,64 @@ SIMPLE_JWT = {
     'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
     'AUTH_HEADER_TYPES': ('Bearer',),
     'SIGNING_KEY': env('DJANGO_JWT_SIGNING_KEY', default='') or SECRET_KEY,
+}
+
+
+# Logging — driven by APP_ENV (production -> INFO, quality/development -> DEBUG).
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {
+        'verbose': {
+            'format': '[{asctime}] {levelname} {name}: {message}',
+            'style': '{',
+        },
+    },
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'formatter': 'verbose',
+        },
+    },
+    'root': {
+        'handlers': ['console'],
+        'level': LOG_LEVEL,
+    },
+    'loggers': {
+        'django': {
+            'handlers': ['console'],
+            'level': LOG_LEVEL,
+            'propagate': False,
+        },
+        'django.request': {
+            'handlers': ['console'],
+            'level': LOG_LEVEL,
+            'propagate': False,
+        },
+        'django.db.backends': {
+            'handlers': ['console'],
+            'level': 'INFO',
+            'propagate': False,
+        },
+        'accounts': {
+            'handlers': ['console'],
+            'level': LOG_LEVEL,
+            'propagate': False,
+        },
+        'admin': {
+            'handlers': ['console'],
+            'level': LOG_LEVEL,
+            'propagate': False,
+        },
+        'events': {
+            'handlers': ['console'],
+            'level': LOG_LEVEL,
+            'propagate': False,
+        },
+        'locations': {
+            'handlers': ['console'],
+            'level': LOG_LEVEL,
+            'propagate': False,
+        },
+    },
 }
