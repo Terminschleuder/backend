@@ -45,10 +45,13 @@ flowchart LR
   upgrades".
 - **web** — the Django app. The image's `ENTRYPOINT` (`docker-entrypoint.sh`) waits for the
   database, runs migrations, then the idempotent `bootstrap` command (operator superuser
-  from `DJANGO_SUPERUSER_*` env, `ingestion` group, city gazetteer — never demo data)
-  before handing off to the command: `runserver` with the source bind-mounted for hot
-  reload in dev, the default `CMD` `gunicorn` in production. One-off jobs pass
-  `ENTRYPOINT_SKIP_TASKS=1` to skip migrate + bootstrap.
+  from `DJANGO_SUPERUSER_*` env, `ingestion` group, city gazetteer, and — only when
+  `LOAD_SAMPLE_DATA` is explicitly enabled — idempotent `seed_demo` where sample data wins
+  without deleting user-created records) before handing off to the command: `runserver`
+  with the source bind-mounted for hot reload in dev, the default `CMD` `gunicorn` in
+  production. When `APP_ENV` is `quality` or `development`, Django logging switches to
+  `DEBUG`, entrypoint commands run verbosely, and gunicorn starts with `--log-level debug
+  --access-logfile -`. One-off jobs pass `ENTRYPOINT_SKIP_TASKS=1` to skip migrate + bootstrap.
 - **media volume** — persists uploaded/generated event hero images at `/app/media` (mounted
   over the source bind mount so uploads survive restarts). Served by Django at `/media/`
   when `SERVE_MEDIA=True` (the default — the pure-container deployment has no reverse
@@ -59,8 +62,11 @@ flowchart LR
 served in production by **WhiteNoise** directly from gunicorn — admin CSS/JS included, no
 reverse proxy needed.
 
-Deploying all four production containers (backend, db, frontend, extractor) on a hoster
-without docker compose — env vars, networking, volumes, start order — is covered in
+Deploying all production containers (Caddy reverse proxy, backend, db, frontend, extractor)
+on remote servers is managed in the dedicated
+[`Terminschleuder/deployment`](https://github.com/Terminschleuder/deployment) repository
+(Docker Compose + automatic HTTPS, targeting `terminschleuder.de` for production and
+`terminschleuder.online` for testing). For a container hoster without docker compose, see
 [deployment.md](deployment.md).
 
 ## Apps
@@ -84,16 +90,16 @@ flowchart LR
     P -->|"/api/schema/"| Schema["OpenAPI 3 schema + Swagger/ReDoc"]
     P -->|"/media/"| Media["uploaded media (when SERVE_MEDIA=True, the default)"]
     P -->|"/admin/"| Back["terminschleuder_admin (backoffice; anon -> /admin/login/)"]
-    P -->|"/"| Landing["public marketing page (TemplateView, no auth)"]
-    P -->|"/anything else"| Nf["404"]
+    P -->|"/ or anything else"| Nf["404 (frontend serves / behind Caddy)"]
 ```
 
 The admin is mounted at `path("admin/", terminschleuder_admin.urls)` so its built-in
 catch-all is confined to `/admin/...` and cannot shadow `/api/...` or `/media/...`
-(`/api/ingestion/` is listed above `/api/` so its router wins). The site root (`/`) is a
-public `TemplateView` landing page (no auth, no catch-all), so unknown paths 404 instead
-of redirecting to login. The backoffice uses Django session auth + `is_staff`; anonymous
-`/admin/` redirects to `/admin/login/`. See [Authentication](authentication.md) and
+(`/api/ingestion/` is listed above `/api/` so its router wins). The backend does not serve
+`/` — the frontend owns the public site root, project overview, and legal pages behind the
+Caddy reverse proxy, so hitting `/` or any unknown path on the backend directly returns 404
+instead of redirecting to login. The backoffice uses Django session auth + `is_staff`;
+anonymous `/admin/` redirects to `/admin/login/`. See [Authentication](authentication.md) and
 [Admin backoffice](admin.md).
 
 ## Request lifecycle
@@ -158,7 +164,7 @@ so DRF emits a `WWW-Authenticate` header and auth failures return **401** (not 4
 | Auth | djangorestframework-simplejwt (JWT) + custom hashed API keys |
 | GIS | GDAL / GEOS / PROJ (bundled in the image) |
 | Config | django-environ (`DATABASE_URL`), django-filter |
-| CORS | django-cors-headers (read-only GET/HEAD/OPTIONS for the demo client; no credentials) |
+| CORS | django-cors-headers (read-only GET/HEAD/OPTIONS for the frontend & external clients; no credentials) |
 | API docs | drf-spectacular (OpenAPI 3 schema at `/api/schema/` + Swagger UI / ReDoc) |
 | Imaging | Pillow (`ImageField` validation + generated hero banners in `seed_demo`) |
 | Tests | pytest + pytest-django |
@@ -171,6 +177,8 @@ Settings come from the environment via `django-environ`. Local dev is self-conta
 
 | Variable | Default | Notes |
 | --- | --- | --- |
+| `APP_ENV` | `production` | `production`, `quality`, or `development`. `quality`/`development` enable `DEBUG` logging and verbose entrypoint/gunicorn output. |
+| `LOAD_SAMPLE_DATA` | `False` | Opt-in: runs idempotent `seed_demo` during `bootstrap` (sample data wins on key collision; never deletes user-created data). |
 | `SECRET_KEY` | `django-insecure-change-me` | Set a strong value in production. |
 | `DEBUG` | `False` | Compose sets `True` for dev. |
 | `ALLOWED_HOSTS` | `[]` | Compose sets `*` for dev. |

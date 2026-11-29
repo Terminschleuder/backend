@@ -298,10 +298,47 @@ def test_bootstrap_seeds_no_demo_data(db, monkeypatch):
     from events.models import Event
 
     _set_bootstrap_env(monkeypatch)
+    monkeypatch.delenv("LOAD_SAMPLE_DATA", raising=False)
     call_command("bootstrap", stdout=io.StringIO())
 
     assert Event.objects.count() == 0
     assert not User.objects.filter(username="demo").exists()
+
+
+def test_bootstrap_loads_sample_data_when_env_enabled_and_preserves_created(db, monkeypatch):
+    from django.utils import timezone
+    from events.models import Event
+
+    _set_bootstrap_env(monkeypatch)
+    monkeypatch.setenv("LOAD_SAMPLE_DATA", "false")
+    call_command("bootstrap", stdout=io.StringIO())
+    assert Event.objects.count() == 0
+
+    # User-created event and user before sample load must survive.
+    custom_user = User.objects.create_user(username="keep-me", password="secret")
+    custom_event = Event.objects.create(
+        title="Operator Created Event", starts_at=timezone.now(), created_by=custom_user
+    )
+
+    monkeypatch.setenv("LOAD_SAMPLE_DATA", "true")
+    monkeypatch.setenv("LOAD_SAMPLE_DATA_NO_HERO", "1")
+    call_command("bootstrap", stdout=io.StringIO())
+
+    assert User.objects.filter(username="demo").exists()
+    assert Event.objects.count() == 402  # 401 sample + 1 custom
+
+    # Re-running is idempotent and preserves user-created records.
+    call_command("bootstrap", stdout=io.StringIO())
+    assert Event.objects.count() == 402
+    assert User.objects.filter(pk=custom_user.pk).exists()
+    assert Event.objects.filter(pk=custom_event.pk).exists()
+
+
+def test_app_env_logging_settings_default():
+    from django.conf import settings
+
+    assert settings.APP_ENV in ("production", "quality", "development")
+    assert settings.LOGGING["root"]["level"] in ("INFO", "DEBUG")
 
 
 def test_create_service_account_ingestion_group_carries_permissions(db):

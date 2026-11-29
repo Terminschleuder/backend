@@ -1,5 +1,5 @@
 """OpenAPI 3 schema (drf-spectacular): the API is self-describing, and the
-demo client generates its TypeScript types from this schema (single source of
+frontend generates its TypeScript types from this schema (single source of
 truth). Served read-only alongside the API.
 """
 

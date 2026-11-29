@@ -1,5 +1,5 @@
 """CORS: the public read API must be callable from a browser on another origin
-(support for the read-only demo client). Only GET/HEAD/OPTIONS, no credentials.
+(support for the frontend and external customer sites). Only GET/HEAD/OPTIONS, no credentials.
 """
 
 import pytest

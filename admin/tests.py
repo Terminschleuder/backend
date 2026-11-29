@@ -85,11 +85,21 @@ def test_apikey_list_never_exposes_raw_key(admin_client, admin_user):
 
 
 @pytest.mark.django_db
-def test_root_is_public_landing(client):
-    # "/" is a public marketing page (no auth) — not a redirect to login.
+def test_root_returns_404_not_admin_redirect(client):
+    # "/" is served by the frontend behind the reverse proxy, not the backend.
+    # Hitting "/" on the backend directly must 404 (never redirect to /admin/login/).
     resp = client.get("/")
+    assert resp.status_code == 404
+    assert "/login/" not in resp.headers.get("Location", "")
+
+
+@pytest.mark.django_db
+def test_forwarded_https_header_marks_request_secure(client):
+    # Caddy terminates TLS and forwards X-Forwarded-Proto: https; Django must
+    # recognize the request as secure so absolute URLs (media/pagination) use https.
+    resp = client.get("/api/events/", HTTP_X_FORWARDED_PROTO="https")
     assert resp.status_code == 200
-    assert "terminschleuder" in resp.content.decode().lower()
+    assert resp.wsgi_request.is_secure() is True
 
 
 @pytest.mark.django_db
