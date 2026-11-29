@@ -122,9 +122,10 @@ a generated migration without `--check --dry-run` reporting "No changes detected
   `django.contrib.admin`'s label), so makemigrations/tests reference label `backoffice`.
   In `config/urls.py` the admin is mounted at `path("admin/", terminschleuder_admin.urls)`,
   so its built-in catch-all is **confined to `/admin/...`** and cannot shadow `/api/...` or
-  `/media/...` (served under DEBUG). The site root (`/`) is a public `TemplateView` landing
-  page. The `AdminSite.name` stays `"admin"` (default) so built-in admin templates reverse
-  correctly.
+  `/media/...`. The backend does **not** serve `/`; the frontend owns the public landing
+  and legal pages behind the Caddy reverse proxy (hitting `/` directly on the backend
+  returns 404). The `AdminSite.name` stays `"admin"` (default) so built-in admin templates
+  reverse correctly.
 
 ## Commit conventions
 
