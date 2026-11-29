@@ -168,6 +168,8 @@ custom setup (`.env` is gitignored and never committed).
 
 | Variable        | Default                                              | Notes                                            |
 | --------------- | ---------------------------------------------------- | ------------------------------------------------ |
+| `APP_ENV`       | `production`                                         | `production`, `quality`, or `development`. `quality` and `development` switch Django logging to `DEBUG`, increase migration/bootstrap verbosity, and pass `--log-level debug --access-logfile -` to gunicorn. |
+| `LOAD_SAMPLE_DATA` | `False`                                           | Opt-in (`1`/`true`/`yes`/`on`): runs `seed_demo` inside `bootstrap` on startup. Idempotent upsert — sample data wins on matching natural keys (e.g. resets the `demo` user) without deleting user-created records. Never enable in production. |
 | `SECRET_KEY`    | `django-insecure-change-me`                          | **Set a strong random value in production** (`openssl rand -hex 32`). |
 | `DEBUG`         | `False`                                              | Compose sets `True` for dev.                     |
 | `ALLOWED_HOSTS` | `[]`                                                 | Your domain(s), comma-separated. **Empty rejects every request with a 400** — compose sets `*` for dev. |

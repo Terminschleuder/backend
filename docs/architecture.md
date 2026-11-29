@@ -45,10 +45,13 @@ flowchart LR
   upgrades".
 - **web** — the Django app. The image's `ENTRYPOINT` (`docker-entrypoint.sh`) waits for the
   database, runs migrations, then the idempotent `bootstrap` command (operator superuser
-  from `DJANGO_SUPERUSER_*` env, `ingestion` group, city gazetteer — never demo data)
-  before handing off to the command: `runserver` with the source bind-mounted for hot
-  reload in dev, the default `CMD` `gunicorn` in production. One-off jobs pass
-  `ENTRYPOINT_SKIP_TASKS=1` to skip migrate + bootstrap.
+  from `DJANGO_SUPERUSER_*` env, `ingestion` group, city gazetteer, and — only when
+  `LOAD_SAMPLE_DATA` is explicitly enabled — idempotent `seed_demo` where sample data wins
+  without deleting user-created records) before handing off to the command: `runserver`
+  with the source bind-mounted for hot reload in dev, the default `CMD` `gunicorn` in
+  production. When `APP_ENV` is `quality` or `development`, Django logging switches to
+  `DEBUG`, entrypoint commands run verbosely, and gunicorn starts with `--log-level debug
+  --access-logfile -`. One-off jobs pass `ENTRYPOINT_SKIP_TASKS=1` to skip migrate + bootstrap.
 - **media volume** — persists uploaded/generated event hero images at `/app/media` (mounted
   over the source bind mount so uploads survive restarts). Served by Django at `/media/`
   when `SERVE_MEDIA=True` (the default — the pure-container deployment has no reverse
@@ -174,6 +177,8 @@ Settings come from the environment via `django-environ`. Local dev is self-conta
 
 | Variable | Default | Notes |
 | --- | --- | --- |
+| `APP_ENV` | `production` | `production`, `quality`, or `development`. `quality`/`development` enable `DEBUG` logging and verbose entrypoint/gunicorn output. |
+| `LOAD_SAMPLE_DATA` | `False` | Opt-in: runs idempotent `seed_demo` during `bootstrap` (sample data wins on key collision; never deletes user-created data). |
 | `SECRET_KEY` | `django-insecure-change-me` | Set a strong value in production. |
 | `DEBUG` | `False` | Compose sets `True` for dev. |
 | `ALLOWED_HOSTS` | `[]` | Compose sets `*` for dev. |
